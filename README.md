@@ -1,4 +1,4 @@
-# foliot
+# <picture><source media="(prefers-color-scheme: dark)" srcset=".github/brand/header-dark.svg"><img alt="foliot" src=".github/brand/header-light.svg"></picture>
 
 A Claude Code benchmark scored on hidden tests, first part of a planned coding-agent orchestrator.
 
