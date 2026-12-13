@@ -62,11 +62,11 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     if [ "$remote_sha" = "$ZERO" ]; then
         # New branch: everything on it the DESTINATION does not already have,
         # asked of the destination itself. Remote-tracking refs cannot stand in
-        # for that - a push by URL has none, and every no-mistakes delivery push
-        # is one - and their absence silently widened this range to the branch's
-        # whole history. Only a sha that resolves locally is excluded; one we do
-        # not have, and every sha when the destination cannot be asked, stays in
-        # the scan. Both errors scan MORE, which is the safe direction.
+        # for that - a push by URL has none - and their absence silently widened
+        # this range to the branch's whole history. Only a sha that resolves
+        # locally is excluded; one we do not have, and every sha when the
+        # destination cannot be asked, stays in the scan. Both errors scan MORE,
+        # which is the safe direction.
         # system-maintenance/git-hooks/README.md, "Latency", owns the rest.
         #
         # $2 and never $1: with a `remote.<name>.pushurl` the two diverge and $1
@@ -88,13 +88,6 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
         else
             exclude="--remotes=$remote"
         fi
-        case "${2:-}" in "$HOME/.no-mistakes/repos/"*)
-            # The pipeline's staging bare, which starts empty and so advertises
-            # nothing. What it must catch is work no remote has ever seen; the
-            # gate's own delivery push re-scans the rest against the real
-            # destination above.
-            exclude="${exclude:+$exclude }--remotes"
-        ;; esac
         # Exactly one `--not`, every exclusion after it. A second reverses the
         # sense rather than adding to it: on git 2.55 `A --not X --not --remotes`
         # counts 4 where `A --not X --remotes` counts 2, so two `--not`s INCLUDE
