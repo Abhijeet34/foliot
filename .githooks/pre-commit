@@ -1,0 +1,111 @@
+#!/bin/sh
+# Refuse, before the message editor opens, a commit whose signature needs a
+# security key that is not plugged in. Without this git asks for the message
+# first and only then fails with "Couldn't sign message: device not found?"
+# and "fatal: failed to write commit object".
+#
+# It acts only when signing will need the key: commit.gpgsign is on (a
+# `git -c commit.gpgsign=...` override counts), gpg.format is ssh, the
+# committer is not a bot (bots commit through the API, never with this
+# machine's key), and the signing key's public half is an sk- type, or no key
+# is configured and gpg.ssh.defaultKeyCommand will pick one at signing time
+# (the selector that chooses YubiKey 1 or 2 by the attached device). It reads
+# the .pub file or a key:: literal, never a private key, and the probe lists
+# USB devices without opening one, so it never asks for a touch. Any Yubico
+# device counts as present: YubiKey 2 is a full fallback for YubiKey 1.
+#
+# Covered: git commit, git commit --amend, and the reword and edit stops of
+# git rebase -i. Not covered, because git runs no pre-commit for them: the
+# picks of a rebase, cherry-pick, revert, merge commits (pre-merge-commit),
+# git tag -s (git has no pre-tag hook) and git commit --no-verify; those still
+# fail with git's own error. A hook cannot see the command line, so -S without
+# commit.gpgsign is missed, and --no-gpg-sign with it is refused while the key
+# is out; `git -c commit.gpgsign=false commit` is the form this hook reads.
+#
+# A clone with its own core.hooksPath=.githooks runs a copy of this file that
+# .ci/gitleaks/sync.sh puts there, and extends it with an executable,
+# git-tracked .githooks/pre-commit.local, run last and only once the notice has
+# passed, as .githooks/pre-push runs pre-push.local.
+#
+# GATES_YUBIKEY_PROBE replaces `ioreg -p IOUSB -l -w0` with a shell command
+# whose output is read as that listing, so the tests feed it device lists.
+
+yubikey_present_or_unneeded() {
+    sign=false fmt='' key='' keycmd='' who=''
+    cfg=$(git config --get-regexp '^(commit\.gpgsign|gpg\.format|user\.signingkey|gpg\.ssh\.defaultkeycommand|user\.name|user\.email)$' 2>/dev/null)
+    while IFS= read -r line; do
+        name=${line%% *} val=${line#* }
+        # A bare `gpgsign` line with no value is git's spelling of true.
+        [ "$val" = "$line" ] && val=true
+        case $name in
+            commit.gpgsign)
+                case $val in [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) sign=true ;; *) sign=false ;; esac ;;
+            gpg.format) fmt=$val ;;
+            user.signingkey) key=$val ;;
+            gpg.ssh.defaultkeycommand) keycmd=$val ;;
+            user.name | user.email) who="$who $val" ;;
+        esac
+    done <<EOF
+$cfg
+EOF
+    [ "$sign" = true ] && [ "$fmt" = ssh ] || return 0
+
+    case $key in
+        key::*) pub=${key#key::} ;;
+        # The deprecated literal form: the key itself, not a path.
+        ssh-* | sk-* | ecdsa-*) pub=$key ;;
+        # With neither set git refuses to sign by itself, so git's error stands.
+        # The selector only ever chooses one of the owner's sk keys.
+        '') [ -n "$keycmd" ] || return 0; pub=sk-by-defaultKeyCommand ;;
+        *)
+            path=$key
+            # shellcheck disable=SC2088  # matching a literal "~/" from git config, not expanding one
+            case $path in '~/'*) path=$HOME/${path#'~/'} ;; esac
+            case $path in *.pub) ;; *) path=$path.pub ;; esac
+            # A private key with no .pub beside it cannot be typed without reading it.
+            [ -r "$path" ] || return 0
+            IFS= read -r pub <"$path" || [ -n "$pub" ] || return 0
+            ;;
+    esac
+    case $pub in sk-*) ;; *) return 0 ;; esac
+
+    # The committer identity from config and its environment overrides, read without
+    # another git process.
+    case "$who ${GIT_COMMITTER_NAME:-} ${GIT_COMMITTER_EMAIL:-}" in *'[bot]'*) return 0 ;; esac
+
+    if [ -n "${GATES_YUBIKEY_PROBE:-}" ]; then
+        usb=$(sh -c "$GATES_YUBIKEY_PROBE") || return 0
+    elif command -v ioreg >/dev/null 2>&1; then
+        # A failed listing says nothing about the key, so git is left to try.
+        usb=$(ioreg -p IOUSB -l -w0 2>/dev/null) || return 0
+    else
+        # Not macOS: no probe, so git's own error stands.
+        return 0
+    fi
+    # 4176 is Yubico's USB vendor id, 0x1050, as ioreg prints it.
+    case $usb in *'"idVendor" = 4176'*) return 0 ;; esac
+    echo "YubiKey needed: plug in YubiKey 1 or YubiKey 2 and commit again." >&2
+    return 1
+}
+
+yubikey_present_or_unneeded || exit 1
+
+# Only a repository's own copy runs its extension: the machine-wide deployment
+# runs this file from ~/.git-hooks and executes nothing out of a repository.
+HOOK_DIR=$(cd "$(dirname "$0")" && pwd -P)
+LOCAL_HOOK=.githooks/pre-commit.local
+[ "$(cd .githooks 2>/dev/null && pwd -P)" = "$HOOK_DIR" ] || exit 0
+[ -e "$LOCAL_HOOK" ] || [ -L "$LOCAL_HOOK" ] || exit 0
+# A tracked symlink is refused too: git tracks only its target path, so what it
+# would run is code git does not track.
+if [ -L "$LOCAL_HOOK" ]; then
+    why="is a symlink, so what it runs is not tracked by git"
+elif ! git ls-files --error-unmatch -- "$LOCAL_HOOK" >/dev/null 2>&1; then
+    why="is not tracked by git; commit it or delete it"
+elif [ ! -x "$LOCAL_HOOK" ]; then
+    why="is not executable; chmod +x and commit the mode"
+else
+    exec "./$LOCAL_HOOK" "$@"
+fi
+echo "pre-commit: $LOCAL_HOOK $why. It was not run. Commit refused." >&2
+exit 1
