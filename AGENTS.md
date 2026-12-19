@@ -87,7 +87,6 @@ The orchestrator's own model spend is the intake call alone (R66); headless work
 
 Exactly one `loop.ended {rule}` per attempt, under one of four rules (R34): `verdict`, the kind's terminal evidence exists; `cap`, the repair rounds reach the record's cap, declared default 2 after the first attempt; `repeat`, two consecutive rounds with the same failure signature; `budget`, the record's budget is spent.
 A `cap`, `repeat` or `budget` exit is a failure row, never a pass.
-This is where "stop after two failed attempts at the same thing" lives now: as the `cap` and `repeat` rules rather than as a sentence (`hist:` the fleet's own version of the rule, 2026-08-04).
 
 ### Drift, and what the orchestrator does about it
 
